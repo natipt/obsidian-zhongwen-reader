@@ -12,6 +12,7 @@ interface CedictEntry {
 
 interface ZhongwenReaderPluginSettings {
 	saveSentences: boolean;
+	csvFolder: string 
 }
 
 // Entries in user vocab list .json
@@ -25,7 +26,8 @@ interface VocabEntry {
 };
 
 const DEFAULT_SETTINGS: ZhongwenReaderPluginSettings = {
-	saveSentences: false
+	saveSentences: false,
+	csvFolder: ""
 }
 
 // derived from https://gist.github.com/ttempe/4010474
@@ -123,6 +125,7 @@ export default class ZhongwenReaderPlugin extends Plugin {
 		const pluginFolder = `${this.app.vault.configDir}/plugins/${this.manifest.id}`; 
 		const dictPath = pluginFolder + '/cedict_ts.u8';
 
+
 		const cedictExists = await this.app.vault.adapter.exists(dictPath);
 		if (!cedictExists) {
 			new Notice(`Downloading CEDICT...`);
@@ -204,6 +207,12 @@ export default class ZhongwenReaderPlugin extends Plugin {
 			id: "export-vocab-flashcards",
 			name: "Export Vocab to Flashcards",
 			callback: () => this.exportVocabToFlashcards()
+		});
+
+		this.addCommand({
+			id: "export-vocab-csv",
+			name: "Export Vocab to Anki-compatible CSV",
+			callback: () => this.exportVocabToCSV(this.settings.csvFolder)
 		});
 
 		this.registerView(
@@ -761,6 +770,7 @@ export default class ZhongwenReaderPlugin extends Plugin {
 
 	private async exportVocabToFlashcards() {
 		const path = normalizePath(`${this.app.vault.configDir}/plugins/${this.manifest.id}/vocab.json`);
+
 		const outputPath = `Obsidian-Zhongwen-Reader-Vocab-Deck.md`; 
 	
 		let list: {
@@ -783,12 +793,56 @@ export default class ZhongwenReaderPlugin extends Plugin {
 			return `${entry.simplified}::${defs}`;
 		});
 	
-		const content = `#ChineseVocab\n\n${lines.join("\n\n")}`;
+		const content = `#flashcards\n#ChineseVocab\n\n${lines.join("\n\n")}`;
 	
 		await this.app.vault.adapter.write(outputPath, content);
 	
 		new Notice("Exported vocab to flashcard deck!");
 	}	
+
+	// Anki supports CSV import
+	private async exportVocabToCSV(outputFolder: string ) {
+		const vocabPath = normalizePath(`${this.app.vault.configDir}/plugins/${this.manifest.id}/vocab.json`);
+		const folder = normalizePath(outputFolder);
+		// ensure the folder exists, create if not 
+		const folderExists = await this.app.vault.adapter.exists(folder);
+		if (!folderExists) {
+			try {
+				await this.app.vault.adapter.mkdir(folder);
+			} catch (e) {
+				new Notice(`Failed to create folder: ${folder}`);
+				console.error("Failed to create folder:", e);
+				return;
+			}
+		}
+		const outputPath = normalizePath(`${folder}/Obsidian-Zhongwen-Reader-Vocab-Deck.csv`);
+
+		let list: {
+			simplified: string;
+			traditional: string;
+			definitions: string[];
+			addedAt: string;
+		}[] = [];
+	
+		try {
+			const file = await this.app.vault.adapter.read(vocabPath);
+			list = JSON.parse(file);
+		} catch (e) {
+			new Notice("No vocab list found.");
+			return;
+		}
+	
+		const lines: string[] = list.map(entry => {
+			const defs = entry.definitions.join("; ");
+			return `${entry.simplified};"${defs}"`;
+		});
+	
+		const content = `${lines.join("\n\n")}`;
+	
+		await this.app.vault.adapter.write(outputPath, content);
+	
+		new Notice("Exported vocab to Obsidian-Zhongwen-Reader-Vocab-Deck.csv!");
+	}
 
 	private extractSentenceFromTextAtOffset(text: string, offset: number, word: string): string {
 		if (!this.settings.saveSentences) return "";
@@ -1040,5 +1094,21 @@ class ZhongwenReaderSettingTab extends PluginSettingTab {
 					this.plugin.settings.saveSentences = value;
 					await this.plugin.saveSettings();
 		}));
+
+		new Setting(containerEl)
+    		.setName("CSV export folder")
+    		.setDesc("Set the folder where CSV exports are saved (relative to your vault, invalid paths will be saved to the vault root).")
+    		.addText(text => text
+        	.setPlaceholder("")
+       		.setValue(this.plugin.settings.csvFolder)
+        	.onChange(async (value) => {
+				let input = value.trim().replace(/^[/\.]+/, "");
+				const normalized = normalizePath(input);
+		
+        	    this.plugin.settings.csvFolder = normalized 
+            	await this.plugin.saveSettings();
+        })
+    );
+
 	}
 }
